@@ -154,6 +154,12 @@ public class FortniteReplayBuilder
             ReplicatedWorldTimeSecondsDouble = state.ReplicatedWorldTimeSecondsDouble;
         }
 
+        if (state.TeamsLeft != null)
+        {
+            GameData.TeamsLeftTimeline.Add(new TeamsLeftUpdate(
+                ReplicatedWorldTimeSecondsDouble ?? ReplicatedWorldTimeSeconds, state.TeamsLeft.Value, state.PlayersLeft));
+        }
+
         GameData.WinningPlayerIds ??= state.WinningPlayerList;
         GameData.WinningTeam ??= state.WinningTeam;
         GameData.RecorderId ??= state.RecorderPlayerState?.Value;
@@ -248,8 +254,23 @@ public class FortniteReplayBuilder
             playerData.TeamIndex = state.TeamIndex;
         }
 
+        if (state.Place != null && playerData.PlaceTime == null)
+        {
+            playerData.PlaceTime = ReplicatedWorldTimeSecondsDouble ?? ReplicatedWorldTimeSeconds;
+        }
+
+        if (state.bIsDisconnected == true && playerData.DisconnectTime == null)
+        {
+            playerData.DisconnectTime = ReplicatedWorldTimeSecondsDouble ?? ReplicatedWorldTimeSeconds;
+        }
+
         playerData.Placement ??= state.Place;
         playerData.TeamKills = state.TeamKillScore ?? playerData.TeamKills;
+        playerData.TeamScorePlacement = state.TeamScorePlacement ?? playerData.TeamScorePlacement;
+        if (state.SquadId > 0)
+        {
+            playerData.SquadId = state.SquadId;
+        }
         playerData.Kills = state.KillScore ?? playerData.Kills;
         playerData.HasThankedBusDriver ??= state.bThankedBusDriver;
         playerData.Disconnected ??= state.bIsDisconnected;

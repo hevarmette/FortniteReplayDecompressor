@@ -65,6 +65,14 @@ public class PlayerData
     public int? Placement { get; set; }
     public uint? Kills { get; set; }
     public uint? TeamKills { get; set; }
+    /// <summary>The game's team placement (FortPlayerState.TeamScorePlacement), when replicated.</summary>
+    public uint? TeamScorePlacement { get; set; }
+    /// <summary>Squad id within the team (FortPlayerState.SquadId); null when never replicated as non-zero.</summary>
+    public byte? SquadId { get; set; }
+    /// <summary>World time FortPlayerState.Place was first replicated: the moment the player's team was eliminated.</summary>
+    public double? PlaceTime { get; set; }
+    /// <summary>World time bIsDisconnected first replicated true (the player left the match).</summary>
+    public double? DisconnectTime { get; set; }
     public int? DeathCause { get; set; }
     public int? DeathCircumstance { get; set; }
     public IEnumerable<string>? DeathTags { get; set; }

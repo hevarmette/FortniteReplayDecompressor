@@ -29,5 +29,12 @@ public class GameData
     public float? SafeZonesStartTime { get; set; }
 
     public uint? WinningTeam { get; set; }
+
+    /// <summary>
+    /// Every replicated value of GameState.TeamsLeft (and PlayersLeft) with the world time it arrived.
+    /// TeamsLeft drops by one at the exact moment a team (a team of one in solos) is eliminated, so the
+    /// drops give each team's elimination time and its placement (TeamsLeft after the drop + 1).
+    /// </summary>
+    public IList<TeamsLeftUpdate> TeamsLeftTimeline { get; } = new List<TeamsLeftUpdate>();
     public IEnumerable<int> WinningPlayerIds { get; set; }
 }
