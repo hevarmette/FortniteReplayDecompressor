@@ -75,10 +75,7 @@ public class ReplayReader : Unreal.Core.ReplayReader<FortniteReplay>
 
     protected override void OnChannelClosed(uint channelIndex, NetworkGUID? actor)
     {
-        if (actor != null)
-        {
-            Builder.RemoveChannel(channelIndex);
-        }
+        Builder.RemoveChannel(channelIndex);
     }
 
     protected override void OnNetDeltaRead(uint channelIndex, NetDeltaUpdate update)

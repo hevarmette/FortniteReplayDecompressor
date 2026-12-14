@@ -1,4 +1,4 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.CodeAnalysis;
 using FortniteReplayReader.Models;
 using FortniteReplayReader.Models.NetFieldExports;
 using FortniteReplayReader.Models.NetFieldExports.Weapons;
@@ -47,6 +47,11 @@ public class FortniteReplayBuilder
 
     public void AddActorChannel(uint channelIndex, uint guid)
     {
+        if (_channelToActor.TryGetValue(channelIndex, out var oldGuid) && oldGuid != guid)
+        {
+            _actorToChannel.Remove(oldGuid);
+            _pawnChannelToStateChannel.Remove(channelIndex);
+        }
         _actorToChannel[guid] = channelIndex;
         _channelToActor[channelIndex] = guid;
     }
@@ -55,6 +60,11 @@ public class FortniteReplayBuilder
     {
         _weapons.Remove(channelIndex);
         _unknownWeapons.Remove(channelIndex);
+        _pawnChannelToStateChannel.Remove(channelIndex);
+        if (_channelToActor.Remove(channelIndex, out var oldGuid))
+        {
+            _actorToChannel.Remove(oldGuid);
+        }
     }
 
     /// <summary>
@@ -463,6 +473,10 @@ public class FortniteReplayBuilder
             var actorId = pawn.PlayerState.Value;
             if (_actorToChannel.TryGetValue(actorId, out var stateChannelIndex))
             {
+                foreach (var kv in _pawnChannelToStateChannel.Where(kv => kv.Value == stateChannelIndex && kv.Key != channelIndex).ToList())
+                {
+                    _pawnChannelToStateChannel.Remove(kv.Key);
+                }
                 _pawnChannelToStateChannel[channelIndex] = stateChannelIndex;
             }
             else
@@ -512,7 +526,26 @@ public class FortniteReplayBuilder
             playerState.CurrentWeapon = pawn.CurrentWeapon;
         }
 
-        if (pawn.ReplicatedMovement != null)
+        var hasFlags =
+            pawn.bIsCrouched.HasValue ||
+            pawn.bIsInAnyStorm.HasValue ||
+            pawn.bIsZiplining.HasValue ||
+            pawn.bIsTargeting.HasValue ||
+            pawn.bIsHonking.HasValue ||
+            pawn.bIsJumping.HasValue ||
+            pawn.bIsPlayingEmote.HasValue ||
+            pawn.bIsSprinting.HasValue ||
+            pawn.bIsWaitingForEmoteInteraction.HasValue ||
+            pawn.bIsSlopeSliding.HasValue ||
+            pawn.bIsSkydiving.HasValue ||
+            pawn.bIsSkydivingFromLaunchPad.HasValue ||
+            pawn.bIsSkydivingFromBus.HasValue ||
+            pawn.bIsParachuteOpen.HasValue ||
+            pawn.bIsParachuteForcedOpen.HasValue ||
+            pawn.bIsDBNO.HasValue ||
+            pawn.bIsInWaterVolume.HasValue;
+
+        if (pawn.ReplicatedMovement != null || hasFlags)
         {
             var newLocation = new PlayerMovement
             {
