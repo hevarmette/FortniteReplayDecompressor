@@ -9,7 +9,6 @@ public class GameData
     public string CurrentPlaylist { get; set; }
     public IEnumerable<string> AdditionalPlaylistLevels { get; set; }
     public IList<string> ActiveGameplayModifiers { get; set; } = new List<string>();
-
     /// <summary>
     /// Actor Id of recording player.
     /// </summary>

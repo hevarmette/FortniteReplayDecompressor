@@ -139,6 +139,14 @@ public class FortniteReplayBuilder
 
         GameData.TotalPlayerStructures ??= state.TotalPlayerStructures;
 
+        if (state.TeamsLeft.HasValue &&
+            (GameData.TeamsLeftTimeline.Count == 0 || GameData.TeamsLeftTimeline[^1].TeamsLeft != state.TeamsLeft.Value || GameData.TeamsLeftTimeline[^1].PlayersLeft != state.PlayersLeft))
+        {
+            GameData.TeamsLeftTimeline.Add(new TeamsLeftUpdate(
+                state.ReplicatedWorldTimeSecondsDouble ?? state.ReplicatedWorldTimeSeconds ?? ReplicatedWorldTimeSecondsDouble,
+                state.TeamsLeft.Value, state.PlayersLeft));
+        }
+
         GameData.AircraftStartTime ??= state.AircraftStartTime;
         GameData.SafeZonesStartTime ??= state.SafeZonesStartTime;
 
