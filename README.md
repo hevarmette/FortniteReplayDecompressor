@@ -7,6 +7,18 @@
 
 C# parser for your Fortnite replays.
 
+## What this fork adds
+
+This fork extends [Shiqan/FortniteReplayDecompressor](https://github.com/Shiqan/FortniteReplayDecompressor) with advanced combat and building telemetry extraction. It serves as the underlying parsing engine for [FortniteCompDecompressor](https://github.com/hevarmette/FortniteCompDecompressor) — a tournament analytics tool for parsing competitive server replays into comprehensive per-player stats.
+
+Key additions:
+- **Player-vs-Player Damage Extraction**: Surfaces damage dealt and taken from `BatchedDamageCues`, properly categorizing unresolved damage targets as environment/structures rather than AI or players.
+- **Pawn Channel Lifecycle Management**: Retires stale pawn channels so damage cues accurately map to the intended player even when actor/pawn channels are reused.
+- **Building Edit Telemetry**: Measures building mechanics, tracking total edit counts, cumulative edit durations, and active edit states (`EditCount`, `TotalEditDuration`, `ActiveEdits`).
+- **Team Elimination Signals & Counters**: Exports the match's team-elimination signal and team counter timelines (`TeamsLeftTimeline`, `TeamsLeftUpdate`).
+- **Session Summary & Event Resilience**: Exposes session summary data and gracefully tolerates unknown Debug events without failing replay parses.
+- **Unit Test Coverage**: Comprehensive automated tests in `DamageAndEditTest.cs` covering damage, edit, and event extraction.
+
 ## Getting Started
 
 .NET 10.0 or .NET 11.0 is required.
