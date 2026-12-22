@@ -162,11 +162,6 @@ public class FortniteReplayBuilder
             ReplicatedWorldTimeSecondsDouble = state.ReplicatedWorldTimeSecondsDouble;
         }
 
-        if (state.TeamsLeft != null)
-        {
-            GameData.TeamsLeftTimeline.Add(new TeamsLeftUpdate(
-                ReplicatedWorldTimeSecondsDouble ?? ReplicatedWorldTimeSeconds, state.TeamsLeft.Value, state.PlayersLeft));
-        }
 
         GameData.WinningPlayerIds ??= state.WinningPlayerList;
         GameData.WinningTeam ??= state.WinningTeam;
