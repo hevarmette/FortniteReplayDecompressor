@@ -1,9 +1,10 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics.CodeAnalysis;
 using FortniteReplayReader.Models;
 using FortniteReplayReader.Models.NetFieldExports;
 using FortniteReplayReader.Models.NetFieldExports.Weapons;
 
 namespace FortniteReplayReader;
+
 
 /// <summary>
 /// Responsible for constructing the <see cref="FortniteReplay"/> out of the received exports.
@@ -37,8 +38,20 @@ public class FortniteReplayBuilder
     private float? ReplicatedWorldTimeSeconds = 0;
     private double? ReplicatedWorldTimeSecondsDouble = 0;
 
+    /// <summary>
+    /// In-progress edits keyed by build-piece channel: the player currently editing it and when they
+    /// started. An edit is "completed" when EditingPlayer transitions back to none on that channel.
+    /// (Debug mode only; see Task 6 / docs/findings/06-edits.md.)
+    /// </summary>
+    private readonly Dictionary<uint, (PlayerData player, double? startTime)> _activeEdits = new();
+
     public void AddActorChannel(uint channelIndex, uint guid)
     {
+        if (_channelToActor.TryGetValue(channelIndex, out var oldGuid) && oldGuid != guid)
+        {
+            _actorToChannel.Remove(oldGuid);
+            _pawnChannelToStateChannel.Remove(channelIndex);
+        }
         _actorToChannel[guid] = channelIndex;
         _channelToActor[channelIndex] = guid;
     }
@@ -47,6 +60,11 @@ public class FortniteReplayBuilder
     {
         _weapons.Remove(channelIndex);
         _unknownWeapons.Remove(channelIndex);
+        _pawnChannelToStateChannel.Remove(channelIndex);
+        if (_channelToActor.Remove(channelIndex, out var oldGuid))
+        {
+            _actorToChannel.Remove(oldGuid);
+        }
     }
 
     /// <summary>
@@ -121,6 +139,14 @@ public class FortniteReplayBuilder
 
         GameData.TotalPlayerStructures ??= state.TotalPlayerStructures;
 
+        if (state.TeamsLeft.HasValue &&
+            (GameData.TeamsLeftTimeline.Count == 0 || GameData.TeamsLeftTimeline[^1].TeamsLeft != state.TeamsLeft.Value || GameData.TeamsLeftTimeline[^1].PlayersLeft != state.PlayersLeft))
+        {
+            GameData.TeamsLeftTimeline.Add(new TeamsLeftUpdate(
+                state.ReplicatedWorldTimeSecondsDouble ?? state.ReplicatedWorldTimeSeconds ?? ReplicatedWorldTimeSecondsDouble,
+                state.TeamsLeft.Value, state.PlayersLeft));
+        }
+
         GameData.AircraftStartTime ??= state.AircraftStartTime;
         GameData.SafeZonesStartTime ??= state.SafeZonesStartTime;
 
@@ -135,6 +161,7 @@ public class FortniteReplayBuilder
         {
             ReplicatedWorldTimeSecondsDouble = state.ReplicatedWorldTimeSecondsDouble;
         }
+
 
         GameData.WinningPlayerIds ??= state.WinningPlayerList;
         GameData.WinningTeam ??= state.WinningTeam;
@@ -230,8 +257,23 @@ public class FortniteReplayBuilder
             playerData.TeamIndex = state.TeamIndex;
         }
 
+        if (state.Place != null && playerData.PlaceTime == null)
+        {
+            playerData.PlaceTime = ReplicatedWorldTimeSecondsDouble ?? ReplicatedWorldTimeSeconds;
+        }
+
+        if (state.bIsDisconnected == true && playerData.DisconnectTime == null)
+        {
+            playerData.DisconnectTime = ReplicatedWorldTimeSecondsDouble ?? ReplicatedWorldTimeSeconds;
+        }
+
         playerData.Placement ??= state.Place;
         playerData.TeamKills = state.TeamKillScore ?? playerData.TeamKills;
+        playerData.TeamScorePlacement = state.TeamScorePlacement ?? playerData.TeamScorePlacement;
+        if (state.SquadId > 0)
+        {
+            playerData.SquadId = state.SquadId;
+        }
         playerData.Kills = state.KillScore ?? playerData.Kills;
         playerData.HasThankedBusDriver ??= state.bThankedBusDriver;
         playerData.Disconnected ??= state.bIsDisconnected;
@@ -298,6 +340,153 @@ public class FortniteReplayBuilder
         KillFeed.Add(entry);
     }
 
+    /// <summary>
+    /// Consume a BatchedDamageCues RPC. The cue is multicast from the ATTACKER's pawn channel and only
+    /// carries the victim (<see cref="BatchedDamageCues.HitActor"/>), magnitude and hit flags — there is
+    /// no attacker field. So the attacker is inferred from <paramref name="channelIndex"/> (the owning
+    /// pawn channel).
+    ///
+    /// About HitActor (established empirically, see docs/findings/05-damage.md): most cues' HitActor is
+    /// the MAP ENVIRONMENT (terrain/cliffs/walls/water) — i.e. shots that hit the world, not a player.
+    /// In these Reload tournaments every combatant is a real player (no AI). We only accumulate
+    /// player-vs-player damage when the victim resolves to a lobby player; everything else is counted on
+    /// the attacker as environment/suppressive fire so the PvP totals stay clean. Returns true iff the
+    /// victim resolved to a lobby player.
+    /// </summary>
+    public bool UpdateDamageCues(uint channelIndex, Models.NetFieldExports.RPC.BatchedDamageCues cues)
+    {
+        if (cues.bIsValid == false)
+        {
+            return false;
+        }
+        if (cues.Magnitude is not float magnitude || cues.HitActor is not uint victimActor)
+        {
+            return false;
+        }
+
+        var attackerResolved = TryGetPlayerDataFromPawn(channelIndex, out var attacker);
+        var victimResolved = TryGetPlayerDataFromActor(victimActor, out var victim);
+
+        // Victim is not a lobby player: the shot hit the map environment. Record as environment fire.
+        if (!victimResolved)
+        {
+            if (attackerResolved && attacker is not null)
+            {
+                attacker.DamageToEnvironment += magnitude;
+                attacker.DamageToEnvironmentEventCount++;
+            }
+            return false;
+        }
+
+        // Victim is a lobby player: this is a player-vs-player hit.
+        var ev = new DamageEvent
+        {
+            Magnitude = magnitude,
+            IsFatal = cues.bIsFatal == true,
+            IsCritical = cues.bIsCritical == true,
+            IsShield = cues.bIsShield == true,
+            AttackerResolved = attackerResolved,
+            VictimResolved = victimResolved,
+            VictimEpicId = victim?.PlayerId,
+            Time = ReplicatedWorldTimeSeconds,
+            TimeDouble = ReplicatedWorldTimeSecondsDouble,
+            Location = cues.Location,
+        };
+
+        if (attackerResolved && attacker is not null)
+        {
+            attacker.DamageDealt += magnitude;
+            attacker.DamageDealtEventCount++;
+            attacker.DamageEvents.Add(ev);
+        }
+
+        if (victimResolved && victim is not null)
+        {
+            victim.DamageTaken += magnitude;
+            victim.DamageTakenEventCount++;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Track editing on a build piece (Debug mode). <see cref="BaseBuild.EditingPlayer"/> is the actor
+    /// GUID of the pawn currently editing the piece; it transitions to a player when an edit starts and
+    /// back to 0/none when it ends. We pair those transitions per build-piece channel to count edits and
+    /// (tentatively) time them. See docs/findings/06-edits.md for reliability caveats.
+    /// </summary>
+    public void UpdateBuild(uint channelIndex, Models.NetFieldExports.Vehicles.BaseBuild build)
+    {
+        // EditingPlayer may be null on an update that doesn't touch it; ignore those (no transition info).
+        if (build.EditingPlayer is null)
+        {
+            return;
+        }
+
+        var editingGuid = build.EditingPlayer.Value; // 0 (or invalid) == nobody editing
+        var hadActive = _activeEdits.TryGetValue(channelIndex, out var active);
+
+        if (editingGuid > 0)
+        {
+            // An edit is (or just became) active on this piece.
+            if (!hadActive)
+            {
+                // EditingPlayer may be a pawn actor GUID OR a player-state actor GUID. Try the pawn
+                // chain first, then resolve it directly as a player-state channel.
+                if (!TryGetPlayerDataFromActor(editingGuid, out var editor)
+                    && _actorToChannel.TryGetValue(editingGuid, out var directChannel))
+                {
+                    _players.TryGetValue(directChannel, out editor);
+                }
+                _activeEdits[channelIndex] = (editor!, ReplicatedWorldTimeSecondsDouble);
+            }
+            return;
+        }
+
+        // editingGuid == 0: editing ended on this piece. Close any active edit.
+        if (hadActive)
+        {
+            _activeEdits.Remove(channelIndex);
+            if (active.player is not null)
+            {
+                var ev = new EditEvent
+                {
+                    BuildChannel = channelIndex,
+                    StartTime = active.startTime,
+                    EndTime = ReplicatedWorldTimeSecondsDouble,
+                };
+                active.player.EditCount++;
+                active.player.EditEvents.Add(ev);
+                // Only fold plausible durations into the aggregate. A real competitive edit is well
+                // under a second to a few seconds; long values are pieces left flagged / not a single
+                // continuous edit (observed up to several minutes). Count the edit, cap the duration.
+                if (ev.DurationSeconds is double d && d >= 0 && d <= EditDurationCapSeconds)
+                {
+                    active.player.EditTotalDurationSeconds += d;
+                    active.player.EditTimedCount++;
+                }
+            }
+        }
+    }
+
+    /// <summary>Max plausible single-edit duration (seconds) folded into duration aggregates. See UpdateBuild.</summary>
+    public const double EditDurationCapSeconds = 10.0;
+
+    /// <summary>
+    /// Record a ClientObservedStats name/value pair (Debug mode) against the owning pawn's player.
+    /// </summary>
+    public void UpdateClientObservedStats(uint channelIndex, FortClientObservedStat stat)
+    {
+        if (string.IsNullOrEmpty(stat.StatName) || stat.StatValue is not int value)
+        {
+            return;
+        }
+        if (TryGetPlayerDataFromPawn(channelIndex, out var player))
+        {
+            player.ObservedStats[stat.StatName] = value;
+        }
+    }
+
     public void UpdatePlayerPawn(uint channelIndex, PlayerPawn pawn)
     {
         PlayerData playerState;
@@ -308,6 +497,10 @@ public class FortniteReplayBuilder
             var actorId = pawn.PlayerState.Value;
             if (_actorToChannel.TryGetValue(actorId, out var stateChannelIndex))
             {
+                foreach (var kv in _pawnChannelToStateChannel.Where(kv => kv.Value == stateChannelIndex && kv.Key != channelIndex).ToList())
+                {
+                    _pawnChannelToStateChannel.Remove(kv.Key);
+                }
                 _pawnChannelToStateChannel[channelIndex] = stateChannelIndex;
             }
             else
@@ -357,7 +550,26 @@ public class FortniteReplayBuilder
             playerState.CurrentWeapon = pawn.CurrentWeapon;
         }
 
-        if (pawn.ReplicatedMovement != null)
+        var hasFlags =
+            pawn.bIsCrouched.HasValue ||
+            pawn.bIsInAnyStorm.HasValue ||
+            pawn.bIsZiplining.HasValue ||
+            pawn.bIsTargeting.HasValue ||
+            pawn.bIsHonking.HasValue ||
+            pawn.bIsJumping.HasValue ||
+            pawn.bIsPlayingEmote.HasValue ||
+            pawn.bIsSprinting.HasValue ||
+            pawn.bIsWaitingForEmoteInteraction.HasValue ||
+            pawn.bIsSlopeSliding.HasValue ||
+            pawn.bIsSkydiving.HasValue ||
+            pawn.bIsSkydivingFromLaunchPad.HasValue ||
+            pawn.bIsSkydivingFromBus.HasValue ||
+            pawn.bIsParachuteOpen.HasValue ||
+            pawn.bIsParachuteForcedOpen.HasValue ||
+            pawn.bIsDBNO.HasValue ||
+            pawn.bIsInWaterVolume.HasValue;
+
+        if (pawn.ReplicatedMovement != null || hasFlags)
         {
             var newLocation = new PlayerMovement
             {
